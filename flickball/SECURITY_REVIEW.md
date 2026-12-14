@@ -4,13 +4,13 @@ Story 3.19. Internal review of the whole program (`flickball/src`, 25 files) at 
 
 ## Result
 
-**No critical, high or medium findings.** One low finding is fixed in this story; the informational notes are either fixed or accepted with a reason.
+**No critical or high findings.** One low finding is fixed in this story; the informational notes are either fixed or accepted with a reason. One medium finding (M-1, no funds at risk) was found after the review by the server's end-to-end test (story 3.23) and fixed.
 
 | Severity | Count | Open |
 |---|---|---|
 | Critical | 0 | 0 |
 | High | 0 | 0 |
-| Medium | 0 | 0 |
+| Medium | 1 | 0 (fixed after the review) |
 | Low | 1 | 0 (fixed) |
 | Informational | 6 | 0 (1 fixed, 5 accepted) |
 
@@ -29,6 +29,9 @@ Story 3.19. Internal review of the whole program (`flickball/src`, 25 files) at 
 | **Coverage** | 99.4 % of hand-written lines; the 3 uncovered lines are debug-info artifacts of unreachable `?` branches. Every program error is triggered by a test. |
 
 ## Findings
+
+### M-1 `open_match` could never be sent: the transaction was too large (fixed after the review)
+Found on 2026-12-14 by the server's end-to-end test against a local validator (story 3.23), not by this review. Spec 1.0 asked for one Ed25519 instruction per player, each carrying its own copy of the ~300-byte acceptance text, so the open transaction was about 1,340 bytes; Solana refuses anything over 1,232. No staked match could ever open. No funds were at risk (nothing could be locked), but the core feature was unusable. The program tests did not catch it because LiteSVM does not enforce the size limit. Fixed (spec 1.1, §5.5): one Ed25519 instruction verifies both signatures, which may share one copy of the text; worst case 1,101 bytes, checked by `the_open_transaction_fits_solanas_size_limit`. The check is as strict as before (exactly two signatures, A then B, everything inside the instruction, each message equal to the rebuilt text), and the cheating-layout tests were rewritten for it, including Bob's offsets pointing at Alice's valid signature. Lesson: every instruction the server sends is now also exercised end to end on a real validator (`scripts/chain-e2e.sh`).
 
 ### L-1 Fees could be sent into a program account (fixed)
 `collect_fees` accepted any account at the treasury address. If the treasury were ever set by mistake to a program-owned account (Config, the fee vault, a locker, a token account), the program would add the fees to it, where no instruction could recover them, or, for a locker, where they would end up with that locker's owner. Only the admin can set the treasury, and only behind a 7-day time lock, so this needs an operator mistake. **Fix:** the treasury must be owned by the System Program (a plain wallet, or a Squads vault); otherwise `Unauthorized`, and the fees stay in the vault until a correct treasury is set. Test: `collect_fees::never_into_a_program_account`. Spec §5.15 updated.

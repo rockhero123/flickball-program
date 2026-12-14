@@ -1,6 +1,6 @@
 # FlickBall locker program: specification
 
-> Story 3.1 · Version 1.0 · **approved 2026-12-11**
+> Story 3.1 · Version 1.1 · **approved 2026-12-11**; 1.1 (2026-12-14): both acceptances in one Ed25519 instruction (§5.5), so `open_match` fits Solana's transaction size limit
 >
 > This document is the source of truth for the program (manifest §5.2). Every contract pull request names the section it implements and the invariants it touches; if behaviour changes, this document changes in the same pull request.
 
@@ -148,7 +148,8 @@ Accept by: <accept_by>
 
 - The program **rebuilds** the message from the instruction's arguments and Config, so a signature only matches these exact values. The USD figure is display only: it is passed as an argument (`usd_cents`), included in the signed text, and never used in arithmetic.
 - `accept_by` is the last moment the match may be opened (the server sets it about 60 s after it asks; at most `MAX_ACCEPT_WINDOW_SECS` ahead).
-- Signatures are checked through Solana's Ed25519 program: the transaction carries one Ed25519 instruction per player, **immediately** before `open_match` (player A's, then player B's), and `open_match` reads it from the Instructions sysvar. It checks that each one verifies exactly one signature, that its public key, signature and message all point inside that same Ed25519 instruction's data (offset instruction indexes = `u16::MAX`), that the key is the expected player and that the message equals the rebuilt bytes.
+- Signatures are checked through Solana's Ed25519 program: the transaction carries **one** Ed25519 instruction verifying both players' signatures, **immediately** before `open_match`, and `open_match` reads it from the Instructions sysvar. It checks that the instruction verifies exactly two signatures, player A's then player B's; that each signature's public key, signature and message all point inside that same instruction's data (offset instruction indexes = `u16::MAX`); that each key is the expected player; and that each message equals the rebuilt bytes. Both signatures may point at one shared copy of the message, and the server's do.
+- Size: a Solana transaction is at most 1,232 bytes. With one shared copy of the text, the open transaction is about 1,000 bytes, and 1,101 bytes with every number at its largest (tested). Version 1.0 had one Ed25519 instruction per player, each with its own copy of the text: about 1,340 bytes, which Solana refuses (found by the server's end-to-end test, story 3.23; the program tests' simulator does not check the size).
 
 ### 5.6 `open_match(match_id, player_a, player_b, stake, usd_cents, accept_by)` (story 3.8)
 Signer: settle authority (pays the match rent). Accounts: Config, Match (init), Locker A (mut), Locker B (mut), Instructions sysvar, System program.

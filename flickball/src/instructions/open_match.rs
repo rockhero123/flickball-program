@@ -4,9 +4,10 @@
 //!
 //! The acceptances are Ed25519 signatures over a text the program rebuilds
 //! from the arguments and Config, so a signature only fits these exact terms.
-//! Solana's Ed25519 program verifies them in the two instructions right
-//! before this one; this instruction checks that those are the expected
-//! players signing exactly that text.
+//! Solana's Ed25519 program verifies both in one instruction right before
+//! this one (one shared copy of the text keeps the transaction under
+//! Solana's size limit); this instruction checks that they are the expected
+//! players, A then B, signing exactly that text.
 
 use anchor_lang::prelude::*;
 use solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
@@ -167,10 +168,34 @@ fn slice(data: &[u8], offset: u16, len: usize) -> Result<&[u8]> {
     Ok(data.get(start..end).ok_or(FlickballError::BadSignature)?)
 }
 
+/// Number of signatures `open_match` requires in its Ed25519 instruction:
+/// player A's, then player B's.
+const ED25519_SIGNATURES: u8 = 2;
+/// Bytes before the first signature's offsets: the count and one padding byte.
+const ED25519_OFFSETS_START: usize = 2;
+/// Bytes of one signature's offsets: seven `u16`s.
+const ED25519_OFFSETS_LEN: usize = 14;
+
+/// The `field`-th `u16` (0 to 6) of the `signature`-th offsets block.
+fn offset_field(data: &[u8], signature: usize, field: usize) -> Result<u16> {
+    let block = signature
+        .checked_mul(ED25519_OFFSETS_LEN)
+        .and_then(|at| at.checked_add(ED25519_OFFSETS_START))
+        .ok_or(FlickballError::MathOverflow)?;
+    let at = field
+        .checked_mul(2)
+        .and_then(|at| at.checked_add(block))
+        .ok_or(FlickballError::MathOverflow)?;
+    read_u16(data, at)
+}
+
 /// Checks that an instruction is a call to the Ed25519 program that
-/// verifies exactly one signature by `signer` over exactly `message`, with
-/// key, signature and message all inside its own data. The Ed25519 program
-/// itself makes the transaction fail if that signature is wrong.
+/// verifies exactly two signatures: by `signers[0]` (player A) then by
+/// `signers[1]` (player B), each over exactly `message`, with keys,
+/// signatures and message all inside its own data. Both signatures may (and
+/// the server's do) point at one shared copy of the message, which keeps
+/// the transaction within Solana's 1,232-byte limit. The Ed25519 program
+/// itself makes the transaction fail if either signature is wrong.
 ///
 /// Its data is a count (u8), one padding byte, then per signature seven
 /// u16s: signature offset and instruction, key offset and instruction,
@@ -178,52 +203,50 @@ fn slice(data: &[u8], offset: u16, len: usize) -> Result<&[u8]> {
 ///
 /// # Errors
 /// `BadSignature` for anything else.
-pub fn check_ed25519(program_id: &Pubkey, data: &[u8], signer: &Pubkey, message: &[u8]) -> Result<()> {
+pub fn check_ed25519(program_id: &Pubkey, data: &[u8], signers: [&Pubkey; 2], message: &[u8]) -> Result<()> {
     require_keys_eq!(
         *program_id,
         solana_sdk_ids::ed25519_program::ID,
         FlickballError::BadSignature
     );
-    require!(data.first() == Some(&1), FlickballError::BadSignature);
-    let signature_offset = read_u16(data, 2)?;
-    let signature_ix = read_u16(data, 4)?;
-    let key_offset = read_u16(data, 6)?;
-    let key_ix = read_u16(data, 8)?;
-    let message_offset = read_u16(data, 10)?;
-    let message_size = read_u16(data, 12)?;
-    let message_ix = read_u16(data, 14)?;
-    // Everything must come from the Ed25519 instruction itself, not from
-    // another instruction of the transaction.
-    require!(
-        signature_ix == u16::MAX && key_ix == u16::MAX && message_ix == u16::MAX,
-        FlickballError::BadSignature
-    );
-    slice(data, signature_offset, 64)?;
-    require!(
-        slice(data, key_offset, 32)? == signer.as_ref(),
-        FlickballError::BadSignature
-    );
-    require!(
-        slice(data, message_offset, usize::from(message_size))? == message,
-        FlickballError::BadSignature
-    );
+    require!(data.first() == Some(&ED25519_SIGNATURES), FlickballError::BadSignature);
+    for (index, signer) in signers.into_iter().enumerate() {
+        let signature_offset = offset_field(data, index, 0)?;
+        let signature_ix = offset_field(data, index, 1)?;
+        let key_offset = offset_field(data, index, 2)?;
+        let key_ix = offset_field(data, index, 3)?;
+        let message_offset = offset_field(data, index, 4)?;
+        let message_size = offset_field(data, index, 5)?;
+        let message_ix = offset_field(data, index, 6)?;
+        // Everything must come from the Ed25519 instruction itself, not from
+        // another instruction of the transaction.
+        require!(
+            signature_ix == u16::MAX && key_ix == u16::MAX && message_ix == u16::MAX,
+            FlickballError::BadSignature
+        );
+        slice(data, signature_offset, 64)?;
+        require!(
+            slice(data, key_offset, 32)? == signer.as_ref(),
+            FlickballError::BadSignature
+        );
+        require!(
+            slice(data, message_offset, usize::from(message_size))? == message,
+            FlickballError::BadSignature
+        );
+    }
     Ok(())
 }
 
-/// Checks the two instructions right before this one: player A's
-/// acceptance, then player B's.
+/// Checks the instruction right before this one: both players' acceptances
+/// in one Ed25519 instruction, player A's first.
 ///
 /// # Errors
-/// `BadSignature` if either is missing or doesn't fit.
+/// `BadSignature` if it is missing or doesn't fit.
 fn check_acceptances(sysvar: &AccountInfo, args: &OpenMatchArgs, message: &[u8]) -> Result<()> {
     let current = load_current_index_checked(sysvar)?;
-    let first = current.checked_sub(2).ok_or(FlickballError::BadSignature)?;
-    for (step, player) in [(0u16, &args.player_a), (1, &args.player_b)] {
-        let index = first.checked_add(step).ok_or(FlickballError::MathOverflow)?;
-        let ix = load_instruction_at_checked(usize::from(index), sysvar).map_err(|_| FlickballError::BadSignature)?;
-        check_ed25519(&ix.program_id, &ix.data, player, message)?;
-    }
-    Ok(())
+    let previous = current.checked_sub(1).ok_or(FlickballError::BadSignature)?;
+    let ix = load_instruction_at_checked(usize::from(previous), sysvar).map_err(|_| FlickballError::BadSignature)?;
+    check_ed25519(&ix.program_id, &ix.data, [&args.player_a, &args.player_b], message)
 }
 
 /// Opens the match: checks the terms and both acceptances, then moves each

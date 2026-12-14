@@ -24,11 +24,11 @@ use flickball::constants::{
 use flickball::instructions::{InitializeArgs, OpenMatchArgs};
 use flickball::state::{Config, FeeVault, Locker};
 use flickball_tests::{
-    accept, cancel_cap_raise_ix, cancel_treasury_change_ix, close_locker_ix, collect_fees_ix, config_pda,
-    create_locker_ix, deposit_ix, execute_cap_raise_ix, execute_treasury_change_ix, fee_vault_pda, initialize_ix,
+    cancel_cap_raise_ix, cancel_treasury_change_ix, close_locker_ix, collect_fees_ix, config_pda, create_locker_ix,
+    deposit_ix, ed25519_ix, execute_cap_raise_ix, execute_treasury_change_ix, fee_vault_pda, initialize_ix,
     launch_settings, locker_pda, lower_caps_ix, match_pda, match_terms, open_match_ix, pause_ix, program_data_address,
     program_id, propose_cap_raise_ix, propose_treasury_change_ix, refund_expired_ix, set_settle_authority_ix,
-    settle_authority, settle_match_ix, unpause_ix, void_match_ix, withdraw_ix, Harness, SOL,
+    settle_authority, settle_match_ix, signed, unpause_ix, void_match_ix, withdraw_ix, Harness, SOL,
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -771,21 +771,24 @@ fn run(seed: u64, steps: u64) -> TestResult {
                         .unwrap_or_default()
                 };
                 let message = text(&args);
+                // Tampering: the wrong player signs for B, B signs other
+                // terms, or B's signature is missing.
                 let b_signs = match tamper {
-                    1 => accept(actor((*b + 1) % actors.len())?, &message),
-                    2 => accept(
+                    1 => signed(actor((*b + 1) % actors.len())?, &message),
+                    2 => signed(
                         kb,
                         &text(&OpenMatchArgs {
                             stake: stake.saturating_add(1),
                             ..args
                         }),
                     ),
-                    _ => accept(kb, &message),
+                    _ => signed(kb, &message),
                 };
-                let mut ixs = vec![accept(ka, &message), b_signs, open_match_ix(settle.pubkey(), args)];
+                let mut pairs = vec![signed(ka, &message), b_signs];
                 if *tamper == 5 {
-                    ixs.remove(1);
+                    pairs.pop();
                 }
+                let ixs = vec![ed25519_ix(&pairs, &message), open_match_ix(settle.pubkey(), args)];
                 let fits = |l: &Pubkey| {
                     model.lockers.get(l).is_some_and(|(_, balance)| balance >= stake)
                         && !model.in_match.contains(l)

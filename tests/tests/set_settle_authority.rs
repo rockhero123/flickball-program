@@ -119,11 +119,7 @@ fn the_new_key_opens_and_voids_matches() -> TestResult {
     let terms = match_terms(2, alice.pubkey(), bob.pubkey(), SOL / 10, h.now());
     let message = acceptance(&terms);
     h.track(match_pda(2));
-    let ixs = [
-        accept(&alice, &message),
-        accept(&bob, &message),
-        open_match_ix(new.pubkey(), terms),
-    ];
+    let ixs = [accept(&alice, &bob, &message), open_match_ix(new.pubkey(), terms)];
     let outcome = h.send(&ixs, &[&new]);
     assert!(outcome.is_ok(), "{outcome:?}");
     assert_eq!(h.read::<Match>(&match_pda(2))?.rent_payer, new.pubkey());

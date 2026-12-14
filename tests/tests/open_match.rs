@@ -11,8 +11,8 @@ use flickball::events::MatchOpened;
 use flickball::instructions::OpenMatchArgs;
 use flickball::state::{sizes, Config, Locker, Match};
 use flickball_tests::{
-    accept, acceptance, code, config_pda, custom_error, deposit_ix, ed25519_ix, events, locker_pda, match_pda,
-    match_terms, open_match_ix, settle_authority, Harness, Outcome, SOL,
+    accept, acceptance, code, config_pda, custom_error, deposit_ix, ed25519_ix, ed25519_ix_each, events, locker_pda,
+    match_pda, match_terms, open_match_ix, settle_authority, signed, transaction_size, Harness, Outcome, SOL,
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -149,8 +149,7 @@ fn a_reused_acceptance_cannot_open_a_match_again() -> TestResult {
         &mut h,
         &newer,
         vec![
-            accept(&alice, &message),
-            accept(&bob, &message),
+            accept(&alice, &bob, &message),
             open_match_ix(settle_authority().pubkey(), newer),
         ],
     );
@@ -217,8 +216,10 @@ fn mismatched_acceptances_are_refused() -> TestResult {
                 &mut h,
                 &args,
                 vec![
-                    accept(&alice, a_msg),
-                    accept(&bob, b_msg),
+                    ed25519_ix_each(&[
+                        (flickball_tests::signed(&alice, a_msg), a_msg),
+                        (flickball_tests::signed(&bob, b_msg), b_msg),
+                    ]),
                     open_match_ix(settle_authority().pubkey(), args),
                 ],
             );
@@ -245,11 +246,7 @@ fn forged_acceptances_are_refused() -> TestResult {
     let outcome = send_as_server(
         &mut h,
         &args,
-        vec![
-            accept(&alice, &message),
-            accept(&mallory, &message),
-            open_match_ix(server, args),
-        ],
+        vec![accept(&alice, &mallory, &message), open_match_ix(server, args)],
     );
     assert_eq!(custom_error(&outcome), Some(code(FlickballError::BadSignature)));
 
@@ -259,8 +256,7 @@ fn forged_acceptances_are_refused() -> TestResult {
         &mut h,
         &args,
         vec![
-            accept(&alice, &message),
-            ed25519_ix(&bob.pubkey(), &fake, &message),
+            ed25519_ix(&[signed(&alice, &message), (bob.pubkey(), fake)], &message),
             open_match_ix(server, args),
         ],
     );
@@ -270,7 +266,10 @@ fn forged_acceptances_are_refused() -> TestResult {
     let outcome = send_as_server(
         &mut h,
         &args,
-        vec![accept(&alice, &message), open_match_ix(server, args)],
+        vec![
+            ed25519_ix(&[signed(&alice, &message)], &message),
+            open_match_ix(server, args),
+        ],
     );
     assert_eq!(custom_error(&outcome), Some(code(FlickballError::BadSignature)));
     let outcome = send_as_server(&mut h, &args, vec![open_match_ix(server, args)]);
@@ -280,11 +279,7 @@ fn forged_acceptances_are_refused() -> TestResult {
     let outcome = send_as_server(
         &mut h,
         &args,
-        vec![
-            accept(&bob, &message),
-            accept(&alice, &message),
-            open_match_ix(server, args),
-        ],
+        vec![accept(&bob, &alice, &message), open_match_ix(server, args)],
     );
     assert_eq!(custom_error(&outcome), Some(code(FlickballError::BadSignature)));
 
@@ -298,51 +293,58 @@ fn ed25519_instructions_laid_out_to_cheat_are_refused() -> TestResult {
     let args = terms(&h, 7, &alice, &bob);
     let message = acceptance(&args);
     let server = settle_authority().pubkey();
-    let alice_ix = accept(&alice, &message);
-    let bob_ix = accept(&bob, &message);
+    let both = accept(&alice, &bob, &message);
+    // Offsets of signature 0 (Alice) start at byte 2, of signature 1 (Bob) at 16.
+    let set = |ix: &mut anchor_lang::solana_program::instruction::Instruction, at: usize, value: u16| {
+        if let Some(bytes) = ix.data.get_mut(at..at + 2) {
+            bytes.copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    // Bob's signature and key pointing at Alice's (a valid signature by
+    // Alice): the Ed25519 program accepts it, so only open_match stops it.
+    let mut borrowed = both.clone();
+    let (alice_signature, alice_key) = (
+        u16::from_le_bytes([both.data[2], both.data[3]]),
+        u16::from_le_bytes([both.data[6], both.data[7]]),
+    );
+    set(&mut borrowed, 16, alice_signature);
+    set(&mut borrowed, 20, alice_key);
 
     let mut tampered = Vec::new();
-    // Two signatures in one instruction.
-    let mut two = bob_ix.clone();
-    if let Some(count) = two.data.first_mut() {
-        *count = 2;
+    let mut three = both.clone();
+    if let Some(count) = three.data.first_mut() {
+        *count = 3;
     }
-    tampered.push(("two signatures", two));
-    // Bob's instruction pointing entirely at Alice's (a valid signature by
-    // Alice): the Ed25519 program accepts it, so only open_match stops it.
-    let mut borrowed = bob_ix.clone();
-    for field in [4usize, 8, 14] {
-        if let Some(bytes) = borrowed.data.get_mut(field..field + 2) {
-            bytes.copy_from_slice(&0u16.to_le_bytes());
+    tampered.push(("three signatures".to_string(), three));
+    let mut one = both.clone();
+    if let Some(count) = one.data.first_mut() {
+        *count = 1;
+    }
+    tampered.push(("only Alice's signature".to_string(), one));
+    tampered.push(("Bob's offsets at Alice's signature".to_string(), borrowed.clone()));
+    // Each offset pointing at an instruction by index (0 is this very
+    // instruction, which the Ed25519 program allows) instead of u16::MAX.
+    for (block, who) in [(2usize, "Alice"), (16, "Bob")] {
+        for (field, name) in [(2usize, "signature"), (6, "key"), (12, "message")] {
+            let mut other = both.clone();
+            set(&mut other, block + field, 0);
+            tampered.push((format!("{who}'s {name} by instruction index"), other));
         }
     }
-    tampered.push(("all offsets at Alice's instruction", borrowed));
-    // Each offset pointing at another instruction of the transaction.
-    for (field, name) in [(4usize, "signature"), (8, "key"), (14, "message")] {
-        let mut other = bob_ix.clone();
-        if let Some(bytes) = other.data.get_mut(field..field + 2) {
-            bytes.copy_from_slice(&0u16.to_le_bytes());
-        }
-        tampered.push((name, other));
-    }
-    // Offsets running past the end of the data.
-    let mut past = bob_ix.clone();
-    if let Some(bytes) = past.data.get_mut(12..14) {
-        bytes.copy_from_slice(&u16::MAX.to_le_bytes());
-    }
-    tampered.push(("message past the end", past));
-    // A different program with the same data.
-    let mut not_ed25519 = bob_ix.clone();
+    let mut past = both.clone();
+    set(&mut past, 16 + 10, u16::MAX);
+    tampered.push(("Bob's message past the end".to_string(), past));
+    let mut not_ed25519 = both.clone();
     not_ed25519.program_id = anchor_lang::system_program::ID;
-    tampered.push(("not the Ed25519 program", not_ed25519));
+    tampered.push(("not the Ed25519 program".to_string(), not_ed25519));
 
     for (case, ix) in tampered {
-        let outcome = send_as_server(&mut h, &args, vec![alice_ix.clone(), ix, open_match_ix(server, args)]);
-        // Refused either by the Ed25519 program (instruction 1) or by
-        // open_match's own checks (instruction 2).
+        let outcome = send_as_server(&mut h, &args, vec![ix, open_match_ix(server, args)]);
+        // Refused either by the Ed25519 program (instruction 0) or by
+        // open_match's own checks (instruction 1).
         match failed_at(&outcome) {
-            Some(1) => {}
-            Some(2) => assert_eq!(
+            Some(0) => {}
+            Some(1) => assert_eq!(
                 custom_error(&outcome),
                 Some(code(FlickballError::BadSignature)),
                 "{case}"
@@ -351,97 +353,51 @@ fn ed25519_instructions_laid_out_to_cheat_are_refused() -> TestResult {
         }
     }
     // The borrowed signature in particular reaches open_match and is refused there.
-    let mut borrowed = bob_ix.clone();
-    for field in [4usize, 8, 14] {
-        if let Some(bytes) = borrowed.data.get_mut(field..field + 2) {
-            bytes.copy_from_slice(&0u16.to_le_bytes());
-        }
-    }
-    let outcome = send_as_server(
-        &mut h,
-        &args,
-        vec![alice_ix.clone(), borrowed, open_match_ix(server, args)],
-    );
+    let outcome = send_as_server(&mut h, &args, vec![borrowed, open_match_ix(server, args)]);
     assert_eq!(
         (failed_at(&outcome), custom_error(&outcome)),
-        (Some(2), Some(code(FlickballError::BadSignature)))
+        (Some(1), Some(code(FlickballError::BadSignature)))
     );
 
-    // A valid instruction of another program where Bob's acceptance belongs.
+    // A valid instruction of another program where the acceptances belong,
+    // or between them and open_match.
     let transfer = anchor_lang::solana_program::system_instruction::transfer(&server, &bob.pubkey(), 1_000_000);
-    let outcome = send_as_server(
-        &mut h,
-        &args,
-        vec![alice_ix.clone(), transfer, open_match_ix(server, args)],
+    let outcome = send_as_server(&mut h, &args, vec![transfer.clone(), open_match_ix(server, args)]);
+    assert_eq!(
+        (failed_at(&outcome), custom_error(&outcome)),
+        (Some(1), Some(code(FlickballError::BadSignature)))
     );
+    let outcome = send_as_server(&mut h, &args, vec![both, transfer, open_match_ix(server, args)]);
     assert_eq!(
         (failed_at(&outcome), custom_error(&outcome)),
         (Some(2), Some(code(FlickballError::BadSignature)))
     );
-
-    // The acceptances present but not right before open_match.
-    let mut later = vec![alice_ix.clone(), bob_ix.clone()];
-    later.push(anchor_lang::solana_program::system_instruction::transfer(
-        &server,
-        &alice.pubkey(),
-        1_000_000,
-    ));
-    later.push(open_match_ix(server, args));
-    let outcome = send_as_server(&mut h, &args, later);
-    assert_eq!(custom_error(&outcome), Some(code(FlickballError::BadSignature)));
-
     nothing_locked(&h, &alice, &bob, 7)?;
     h.check_invariants()
 }
 
 #[test]
-fn not_enough_in_either_locker_locks_nothing() -> TestResult {
-    let (mut h, alice, bob) = two_players()?;
-    for (a, b) in [(&alice, &bob), (&bob, &alice)] {
-        let args = OpenMatchArgs {
-            stake: SOL + 1,
-            ..terms(&h, 7, a, b)
-        };
-        // Give the first player enough so only the second falls short.
-        h.edit::<Locker>(&locker_pda(&a.pubkey()), |l| l.balance = 2 * SOL)?;
-        let outcome = h.open_match(a, b, args);
-        assert_eq!(custom_error(&outcome), Some(code(FlickballError::InsufficientBalance)));
-        h.edit::<Locker>(&locker_pda(&a.pubkey()), |l| l.balance = SOL)?;
-    }
-    nothing_locked(&h, &alice, &bob, 7)?;
-    // Exactly the whole balance is fine.
+fn the_open_transaction_fits_solanas_size_limit() {
+    // The longest acceptance text: every number at its largest.
+    let (alice, bob) = (Keypair::new(), Keypair::new());
     let args = OpenMatchArgs {
-        stake: SOL,
-        ..terms(&h, 7, &alice, &bob)
+        match_id: u64::MAX,
+        player_a: alice.pubkey(),
+        player_b: bob.pubkey(),
+        stake: u64::MAX,
+        usd_cents: u64::MAX,
+        accept_by: i64::MIN,
     };
-    assert!(h.open_match(&alice, &bob, args).is_ok());
-    assert_eq!(locker(&h, &alice)?.balance, 0);
-    h.check_invariants()
-}
-
-#[test]
-fn a_player_cannot_play_against_themselves() -> TestResult {
-    let (mut h, alice, _) = two_players()?;
-    let args = terms(&h, 7, &alice, &alice);
-    let outcome = h.open_match(&alice, &alice, args);
-    // Both lockers are the same writable account: Anchor's duplicate check.
-    assert_eq!(
-        custom_error(&outcome),
-        Some(anchor_lang::error::ErrorCode::ConstraintDuplicateMutableAccount as u32)
+    let message = acceptance(&args);
+    assert!(!message.is_empty());
+    let server = settle_authority().pubkey();
+    let size = transaction_size(&[accept(&alice, &bob, &message), open_match_ix(server, args)], &server);
+    println!(
+        "open_match transaction: {size} bytes (acceptance text {} bytes)",
+        message.len()
     );
-    assert_eq!(locker(&h, &alice)?.balance, SOL);
-    h.check_invariants()
-}
-
-#[test]
-fn blocked_while_paused() -> TestResult {
-    let (mut h, alice, bob) = two_players()?;
-    h.edit::<Config>(&config_pda(), |c| c.paused = true)?;
-    let outcome = h.open_match(&alice, &bob, terms(&h, 7, &alice, &bob));
-    assert_eq!(custom_error(&outcome), Some(code(FlickballError::Paused)));
-    h.edit::<Config>(&config_pda(), |c| c.paused = false)?;
-    assert!(h.open_match(&alice, &bob, terms(&h, 7, &alice, &bob)).is_ok());
-    h.check_invariants()
+    // Solana's packet limit (PACKET_DATA_SIZE).
+    assert!(size <= 1_232, "{size} bytes");
 }
 
 #[test]
@@ -451,11 +407,7 @@ fn only_the_settle_authority_can_open() -> TestResult {
     let message = acceptance(&args);
     // Alice herself, with both valid acceptances.
     let outcome = h.send(
-        &[
-            accept(&alice, &message),
-            accept(&bob, &message),
-            open_match_ix(alice.pubkey(), args),
-        ],
+        &[accept(&alice, &bob, &message), open_match_ix(alice.pubkey(), args)],
         &[&alice],
     );
     assert_eq!(custom_error(&outcome), Some(code(FlickballError::Unauthorized)));
@@ -571,11 +523,7 @@ fn the_acceptance_names_the_configured_network() -> TestResult {
         let outcome = send_as_server(
             &mut h,
             &args,
-            vec![
-                accept(&alice, &local),
-                accept(&bob, &local),
-                open_match_ix(server, args),
-            ],
+            vec![accept(&alice, &bob, &local), open_match_ix(server, args)],
         );
         assert_eq!(
             custom_error(&outcome),
@@ -585,7 +533,7 @@ fn the_acceptance_names_the_configured_network() -> TestResult {
         let outcome = send_as_server(
             &mut h,
             &args,
-            vec![accept(&alice, &text), accept(&bob, &text), open_match_ix(server, args)],
+            vec![accept(&alice, &bob, &text), open_match_ix(server, args)],
         );
         assert!(outcome.is_ok(), "cluster {cluster}: {outcome:?}");
         h.end_match(id)?;

@@ -538,32 +538,33 @@ pub fn acceptance(args: &flickball::instructions::OpenMatchArgs) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// An Ed25519 program instruction checking `signature` by `key` over
-/// `message`, laid out as the wallet SDKs do: header, key, signature, message,
-/// every offset pointing inside this instruction.
-pub fn ed25519_ix(
-    key: &Pubkey,
-    signature: &[u8; 64],
-    message: &[u8],
-) -> anchor_lang::solana_program::instruction::Instruction {
-    const HEADER: u16 = 16;
-    let key_offset = HEADER;
-    let signature_offset = key_offset + 32;
-    let message_offset = signature_offset + 64;
-    let mut data = vec![1u8, 0];
-    for field in [
-        signature_offset,
-        u16::MAX,
-        key_offset,
-        u16::MAX,
-        message_offset,
-        u16::try_from(message.len()).unwrap_or(u16::MAX),
-        u16::MAX,
-    ] {
-        data.extend_from_slice(&field.to_le_bytes());
+/// An Ed25519 program instruction checking each `(key, signature)` pair
+/// over one shared copy of `message`: header, then each key and signature,
+/// then the message, every offset pointing inside this instruction. This is
+/// how `open_match` wants both acceptances (spec §5.5).
+pub fn ed25519_ix(pairs: &[Signed], message: &[u8]) -> anchor_lang::solana_program::instruction::Instruction {
+    let count = u16::try_from(pairs.len()).unwrap_or(u16::MAX);
+    let header = 2 + 14 * count;
+    let message_offset = header + 96 * count;
+    let mut data = vec![u8::try_from(count).unwrap_or(u8::MAX), 0];
+    for index in 0..count {
+        let key_offset = header + 96 * index;
+        for field in [
+            key_offset + 32,
+            u16::MAX,
+            key_offset,
+            u16::MAX,
+            message_offset,
+            u16::try_from(message.len()).unwrap_or(u16::MAX),
+            u16::MAX,
+        ] {
+            data.extend_from_slice(&field.to_le_bytes());
+        }
     }
-    data.extend_from_slice(key.as_ref());
-    data.extend_from_slice(signature);
+    for (key, signature) in pairs {
+        data.extend_from_slice(key.as_ref());
+        data.extend_from_slice(signature);
+    }
     data.extend_from_slice(message);
     anchor_lang::solana_program::instruction::Instruction {
         program_id: solana_sdk_ids::ed25519_program::ID,
@@ -572,14 +573,60 @@ pub fn ed25519_ix(
     }
 }
 
-/// `signer` accepting `message`: its signature, checked by the Ed25519 program.
+/// A signer's key and its signature.
+pub type Signed = (Pubkey, [u8; 64]);
+
+/// An Ed25519 program instruction where each signer has its own message
+/// (for tests where players sign different texts): header, then each key,
+/// signature and message.
+pub fn ed25519_ix_each(entries: &[(Signed, &[u8])]) -> anchor_lang::solana_program::instruction::Instruction {
+    let count = u16::try_from(entries.len()).unwrap_or(u16::MAX);
+    let mut at = 2 + 14 * count;
+    let mut offsets = vec![u8::try_from(count).unwrap_or(u8::MAX), 0];
+    let mut body = Vec::new();
+    for ((key, signature), message) in entries {
+        let size = u16::try_from(message.len()).unwrap_or(u16::MAX);
+        for field in [at + 32, u16::MAX, at, u16::MAX, at + 96, size, u16::MAX] {
+            offsets.extend_from_slice(&field.to_le_bytes());
+        }
+        body.extend_from_slice(key.as_ref());
+        body.extend_from_slice(signature);
+        body.extend_from_slice(message);
+        at += 96 + size;
+    }
+    offsets.extend_from_slice(&body);
+    anchor_lang::solana_program::instruction::Instruction {
+        program_id: solana_sdk_ids::ed25519_program::ID,
+        accounts: Vec::new(),
+        data: offsets,
+    }
+}
+
+/// The size in bytes of a transaction carrying `instructions` paid by
+/// `payer` (its only signer), as sent over the network.
+pub fn transaction_size(
+    instructions: &[anchor_lang::solana_program::instruction::Instruction],
+    payer: &Pubkey,
+) -> usize {
+    let message = solana_message::Message::new(instructions, Some(payer));
+    // One signature: its count (one byte) and 64 bytes.
+    1 + 64 + message.serialize().len()
+}
+
+/// `signer`'s signature of `message`, paired with its key.
+pub fn signed(signer: &solana_keypair::Keypair, message: &[u8]) -> Signed {
+    use solana_signer::Signer;
+    (signer.pubkey(), signer.sign_message(message).into())
+}
+
+/// Both players accepting `message`: A's signature then B's, in one Ed25519
+/// instruction.
 pub fn accept(
-    signer: &solana_keypair::Keypair,
+    a: &solana_keypair::Keypair,
+    b: &solana_keypair::Keypair,
     message: &[u8],
 ) -> anchor_lang::solana_program::instruction::Instruction {
-    use solana_signer::Signer;
-    let signature: [u8; 64] = signer.sign_message(message).into();
-    ed25519_ix(&signer.pubkey(), &signature, message)
+    ed25519_ix(&[signed(a, message), signed(b, message)], message)
 }
 
 /// The `open_match` instruction signed by `settle`.
@@ -606,8 +653,9 @@ pub fn open_match_ix(
 
 impl Harness {
     /// Opens a match the normal way: both players sign the acceptance text
-    /// and the settle authority sends their two Ed25519 checks followed by
-    /// `open_match`. The new Match account is tracked by the invariant checks.
+    /// and the settle authority sends one Ed25519 instruction with both
+    /// signatures followed by `open_match`. The new Match account is tracked
+    /// by the invariant checks.
     pub fn open_match(
         &mut self,
         a: &solana_keypair::Keypair,
@@ -619,8 +667,7 @@ impl Harness {
         self.track(match_pda(args.match_id));
         self.send(
             &[
-                accept(a, &message),
-                accept(b, &message),
+                accept(a, b, &message),
                 open_match_ix(solana_signer::Signer::pubkey(&settle), args),
             ],
             &[&settle],
