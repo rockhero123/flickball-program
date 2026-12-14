@@ -1,0 +1,5 @@
+# Pinned Rust toolchain for the locker program (manifest §5.3).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

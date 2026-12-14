@@ -1,0 +1,28 @@
+# Anchor workspace for the FlickBall locker program. Versions are pinned
+# (manifest §5.3); CI installs exactly these. The Solana CLI (Agave) must be
+# pinned here too: without solana_version, Anchor 1.2.2 switches the active
+# CLI to its own default (4.1.2) on every build. With it, Anchor prints a
+# harmless warning that it cannot list installed versions, then keeps 4.4.2.
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.4.2"
+
+[workspace]
+members = ["flickball"]
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+flickball = "324VgTKPAKw8Fd3Mdx81msArXYsG8HTjQ85DSvnARikp"
+
+[programs.devnet]
+flickball = "324VgTKPAKw8Fd3Mdx81msArXYsG8HTjQ85DSvnARikp"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "cargo test -p flickball-tests"

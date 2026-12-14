@@ -1,0 +1,39 @@
+[package]
+name = "flickball-tests"
+version = "0.1.0"
+description = "Tests for the FlickBall locker program, run on LiteSVM against the compiled program"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Records the program's execution traces for `sbpf-coverage` when
+# SBF_TRACE_DIR is set (story T.3, `scripts/contract-coverage.sh`).
+coverage = ["litesvm/register-tracing", "dep:solana-compute-budget"]
+
+[dependencies]
+flickball = { path = "../flickball", features = ["no-entrypoint"] }
+anchor-lang = "=1.2.2"
+# `precompiles` runs Solana's Ed25519 program (open_match acceptances).
+litesvm = { version = "=0.18.4", features = ["precompiles"] }
+solana-account = "4"
+solana-rent = "=4.4.0"
+solana-keypair = "3"
+solana-sdk-ids = "=3.1.0"
+# Coverage only: the unoptimised build needs more than the default budget.
+solana-compute-budget = { version = "=4.3.2", optional = true }
+solana-signer = "3"
+solana-transaction = "4"
+solana-message = "4"
+solana-transaction-error = "3"
+solana-instruction-error = "2"
+base64 = "0.22"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+# LiteSVM's failure type is large; tests return and inspect it as is.
+result_large_err = "allow"

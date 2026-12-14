@@ -1,0 +1,31 @@
+[package]
+name = "flickball-deploy"
+version = "0.1.0"
+description = "Builds and checks the FlickBall program's initialize transaction for a deployment (see deploy.sh)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flickball = { path = "../flickball", features = ["no-entrypoint"] }
+anchor-lang = "=1.2.2"
+solana-keypair = "3"
+solana-signer = "3"
+# `wincode` gives signing and the message serialiser (litesvm enables it too).
+solana-transaction = { version = "4", features = ["wincode"] }
+solana-message = { version = "4", features = ["wincode"] }
+solana-hash = "4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

@@ -1,0 +1,5 @@
+# Build output and local ledgers (never committed). The program keypair in
+# target/deploy is a deployment secret and must stay out of git.
+target/
+.anchor/
+test-ledger/

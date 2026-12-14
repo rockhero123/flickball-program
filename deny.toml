@@ -1,0 +1,46 @@
+# cargo-deny settings for the locker program (manifest §5.3, §5.6).
+
+[graph]
+all-features = false
+
+[advisories]
+# Only crates we depend on directly must be maintained; the Solana and Anchor
+# crates pull in several unmaintained ones we cannot replace.
+unmaintained = "workspace"
+ignore = [
+  # See .cargo/audit.toml: AVX-512-only bug, not reachable in the program.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; the Solana VM has none and the program does no scalar multiplication; fix needs curve25519-dalek 5.1, blocked by the Solana crates" },
+  # See .cargo/audit.toml: test crate only (litesvm precompiles).
+  { id = "RUSTSEC-2022-0093", reason = "ed25519-dalek 1.0.1 only in the test crate via litesvm/precompiles (agave-precompiles); never in the program; tests verify their own signatures locally" },
+  { id = "RUSTSEC-2024-0344", reason = "curve25519-dalek 3.2.0 only in the test crate via litesvm/precompiles (agave-precompiles); never in the program; timing is irrelevant for local tests" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "MIT-0",
+  "0BSD",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Zlib",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "Unlicense",
+]
+
+[licenses.private]
+# Our own crates are not published.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

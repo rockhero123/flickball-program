@@ -1,0 +1,8 @@
+{
+  "cluster": "devnet",
+  "fee_bps": 1000,
+  "locker_cap": 1765000000,
+  "contract_cap": 176500000000,
+  "match_expiry_secs": 1200,
+  "note": "Spec §11 launch values: 10 % fee, 20-minute expiry; caps ≈ $100 per locker and ≈ $10,000 in total at $56.66 per SOL (2026-12-11). Devnet SOL has no value; the caps are the mainnet ones so the beta behaves the same."
+}

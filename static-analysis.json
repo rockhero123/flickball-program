@@ -1,0 +1,153 @@
+{
+  "tool": "solana_fender 0.5.4",
+  "note": "Findings of the static analyser that were reviewed and are not issues, each with its reason (story T.3). scripts/check-static-analysis.mjs fails on any finding not listed here, and on entries that no longer match, so this file stays current. Matching ignores line numbers; `count` is how many identical findings are expected.",
+  "accepted": [
+    {
+      "check": "Account Initialization",
+      "file": "src/lib.rs",
+      "description": "Function 'initialize' may be vulnerable to account reinitialization. Consider adding checks to prevent reinitialization of existing accounts.",
+      "count": 1,
+      "reason": "Config and the fee vault use Anchor `init`, which fails when the account exists; tests/initialize.rs `it_can_only_run_once` proves a second call fails and changes nothing."
+    },
+    {
+      "check": "Account Initialization",
+      "file": "src/lib.rs",
+      "description": "Function 'create_locker' may be vulnerable to account reinitialization. Consider adding checks to prevent reinitialization of existing accounts.",
+      "count": 1,
+      "reason": "The locker uses Anchor `init`, which fails when the account exists; tests/create_locker.rs `one_locker_per_wallet` and the fuzzer prove it."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/create_locker.rs",
+      "description": "Struct 'CreateLocker' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Only the locker is writable; Config is read-only and both are PDAs with different seeds, so they can never be the same account."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/deposit.rs",
+      "description": "Struct 'Deposit' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Config and the locker are both writable, but they are PDAs with different seeds (\"config\" vs \"locker\" + owner) and different account types (Anchor discriminators), so one account can never be passed as both; tests/deposit.rs passes the wrong locker and is refused."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/withdraw.rs",
+      "description": "Struct 'Withdraw' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Same as deposit: Config and the locker are both writable PDAs with different seeds and account types, so one account can never be passed as both; tests/withdraw.rs passes another player's locker and is refused."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/close_locker.rs",
+      "description": "Struct 'CloseLocker' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Same as deposit and withdraw: Config and the locker are both writable PDAs with different seeds and account types, so one account can never be passed as both; tests/close_locker.rs passes another player's locker and is refused."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/open_match.rs",
+      "description": "Struct 'OpenMatch' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Config, the new Match and the two lockers are PDAs with different seeds; the two lockers can only coincide when A = B, and Anchor's own duplicate-mutable-account check refuses that (tests/open_match.rs, a_player_cannot_play_against_themselves)."
+    },
+    {
+      "check": "Seed Collision",
+      "file": "src/instructions/open_match.rs",
+      "description": "PDA seeds should start with a hardcoded string literal (prefix) to prevent collisions. Example: seeds = [b\"my_seed\", user_pubkey.as_ref()].",
+      "count": 2,
+      "reason": "Same as create_locker and initialize: the Config and Match seeds start with the fixed prefixes CONFIG_SEED (b\"config\") and MATCH_SEED (b\"match\"); the analyser only recognises literals written inline."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/refund_expired.rs",
+      "description": "Struct 'RefundExpired' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "The Match and both lockers are PDAs with different seeds and account types; the two lockers come from the Match's two players, who open_match guarantees are different (Anchor's duplicate-account check would refuse them anyway); rent_payer must equal the Match's stored rent payer and only receives lamports."
+    },
+    {
+      "check": "Signer Authorization Check",
+      "file": "src/lib.rs",
+      "description": "The instruction 'refund_expired' does not validate the caller's authority. Consider adding an explicit check like 'if !ctx.accounts.authority.is_signer { return Err(...) }'.",
+      "count": 1,
+      "reason": "By design (spec §5.9, contract rule 4): anyone may refund an expired match, so funds come back even if the game server disappears. The money can only go to the two players' own lockers and the rent to the stored rent payer."
+    },
+    {
+      "check": "Signer Authorization Check",
+      "file": "src/instructions/refund_expired.rs",
+      "description": "The instruction 'handler' does not validate the caller's authority. Consider adding an explicit check like 'if !ctx.accounts.authority.is_signer { return Err(...) }'.",
+      "count": 1,
+      "reason": "Same as the entry for src/lib.rs: refund_expired is open to anyone by design, and it can only return each stake to its own player."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/void_match.rs",
+      "description": "Struct 'VoidMatch' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Config (read only), the Match and both lockers are PDAs with different seeds and account types; the two lockers come from the Match's two players, who open_match guarantees are different (Anchor's duplicate-account check would refuse them anyway); rent_payer must equal the Match's stored rent payer and only receives lamports."
+    },
+    {
+      "check": "Seed Collision",
+      "file": "src/instructions/void_match.rs",
+      "description": "PDA seeds should start with a hardcoded string literal (prefix) to prevent collisions. Example: seeds = [b\"my_seed\", user_pubkey.as_ref()].",
+      "count": 1,
+      "reason": "Every seed list here starts with a constant byte-string prefix (CONFIG_SEED, MATCH_SEED, LOCKER_SEED from constants.rs); the analyser only recognises inline literals."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/settle_match.rs",
+      "description": "Struct 'SettleMatch' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Config, the Match, both lockers and the fee vault are PDAs with different seeds and account types; the two lockers come from the Match's two players, who open_match guarantees are different (Anchor's duplicate-account check would refuse them anyway); rent_payer must equal the Match's stored rent payer and only receives lamports."
+    },
+    {
+      "check": "Integer Overflow Check",
+      "file": "src/instructions/initialize.rs",
+      "description": "Unchecked arithmetic operation found: MIN_MATCH_EXPIRY_SECS - Lit::Int { token: 1 }. Consider using checked_add, checked_mul, etc., or SafeMath.",
+      "count": 1,
+      "reason": "In the #[cfg(test)] unit test (never built into the program), on a constant: the compiler rejects overflow in constant expressions."
+    },
+    {
+      "check": "Integer Overflow Check",
+      "file": "src/instructions/initialize.rs",
+      "description": "Unchecked arithmetic operation found: MAX_MATCH_EXPIRY_SECS + Lit::Int { token: 1 }. Consider using checked_add, checked_mul, etc., or SafeMath.",
+      "count": 1,
+      "reason": "In the #[cfg(test)] unit test (never built into the program), on a constant: the compiler rejects overflow in constant expressions."
+    },
+    {
+      "check": "Integer Overflow Check",
+      "file": "src/state.rs",
+      "description": "Unchecked arithmetic operation found: Lit::Int { token: 8 } + INIT_SPACE. Consider using checked_add, checked_mul, etc., or SafeMath.",
+      "count": 4,
+      "reason": "Account sizes `8 + INIT_SPACE` are `const` items evaluated at compile time; overflow there is a compile error, and tests/scaffold.rs checks the resulting sizes."
+    },
+    {
+      "check": "Seed Collision",
+      "file": "src/instructions/create_locker.rs",
+      "description": "PDA seeds should start with a hardcoded string literal (prefix) to prevent collisions. Example: seeds = [b\"my_seed\", user_pubkey.as_ref()].",
+      "count": 2,
+      "reason": "Every seed list starts with a byte-string constant from constants.rs (CONFIG_SEED = b\"config\", LOCKER_SEED = b\"locker\", ...); the tool does not resolve constants. tests/scaffold.rs checks the addresses are distinct."
+    },
+    {
+      "check": "Seed Collision",
+      "file": "src/instructions/initialize.rs",
+      "description": "PDA seeds should start with a hardcoded string literal (prefix) to prevent collisions. Example: seeds = [b\"my_seed\", user_pubkey.as_ref()].",
+      "count": 2,
+      "reason": "Every seed list starts with a byte-string constant from constants.rs (CONFIG_SEED, FEE_VAULT_SEED); the tool does not resolve constants."
+    },
+    {
+      "check": "Duplicate Mutable Accounts",
+      "file": "src/instructions/collect_fees.rs",
+      "description": "Struct 'CollectFees' has multiple Account fields without constraints to prevent duplicate accounts",
+      "count": 1,
+      "reason": "Its program accounts are PDAs with different fixed seeds and different account types, so no two can be the same account; any other account is checked against the address stored in Config."
+    },
+    {
+      "check": "Seed Collision",
+      "file": "src/instructions/collect_fees.rs",
+      "description": "PDA seeds should start with a hardcoded string literal (prefix) to prevent collisions. Example: seeds = [b\"my_seed\", user_pubkey.as_ref()].",
+      "count": 1,
+      "reason": "Every seed list here starts with a constant byte-string prefix from constants.rs (CONFIG_SEED, FEE_VAULT_SEED); the analyser only recognises inline literals."
+    }
+  ]
+}
