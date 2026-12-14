@@ -1349,7 +1349,7 @@ fn random_instruction_sequences_keep_the_spec() -> TestResult {
     while start.elapsed().as_secs() < seconds {
         run(seeds.next(), steps)?;
         done += 1;
-        if done % 1_000 == 0 {
+        if done.is_multiple_of(1_000) {
             println!("fuzz: {done} sequences, {} s, seed {seed}", start.elapsed().as_secs());
         }
     }

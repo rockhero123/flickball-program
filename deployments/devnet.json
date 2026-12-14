@@ -2,13 +2,13 @@
   "cluster": "devnet",
   "program_id": "324VgTKPAKw8Fd3Mdx81msArXYsG8HTjQ85DSvnARikp",
   "upgrade_authority": "3rJy6EubbScbbpsorLfBtmkPNbxwMJrSJM3Qf62psE7z",
-  "executable_hash": "a87a7e7d3b2943d63d3d818da5efef6178ee3f4320dbae3c8e010cefe8d7ce65",
+  "executable_hash": "a1bac4e9a5cbcf571c4a623326aac4d2dc619750d659abca61d6f709680cdf79",
   "build_image": "solanafoundation/solana-verifiable-build:4.4.2",
-  "source_commit": "834c23da56c93c082a9899ad96902eda32ff2294",
-  "deployed_at": "2026-12-14T16:01:54Z",
+  "source_commit": "4bbc17eb8992932035ee4dbe734e9418a361515a",
+  "deployed_at": "2026-12-14T16:13:27Z",
   "roles": {
     "admin": "3rJy6EubbScbbpsorLfBtmkPNbxwMJrSJM3Qf62psE7z",
-    "settle_authority": "ETg6KEsVRM3Q3DXNtq5YdYCnFo6BHrrjCiYtbYKyBvBc",
+    "settle_authority": "Fqf6usgduEZrFbPeEV6vuuJUZUZpGneRhdFFCCktukoj",
     "treasury": "D546S22QE4pj7SaFpw99sHbLgrarM1nGcBU7zq5W7pLw"
   },
   "config": "EqLKqMSuQ5ytd3D7r9ygChUmLSvrEx3gTNyp5LVrkxrh",
@@ -20,5 +20,13 @@
     "contract_cap": 176500000000,
     "match_expiry_secs": 1200,
     "note": "Spec §11 launch values: 10 % fee, 20-minute expiry; caps ≈ $100 per locker and ≈ $10,000 in total at $56.66 per SOL (2026-12-11). Devnet SOL has no value; the caps are the mainnet ones so the beta behaves the same."
-  }
+  },
+  "settle_authority_changes": [
+    {
+      "from": "ETg6KEsVRM3Q3DXNtq5YdYCnFo6BHrrjCiYtbYKyBvBc",
+      "to": "Fqf6usgduEZrFbPeEV6vuuJUZUZpGneRhdFFCCktukoj",
+      "signature": "4SZaRz99NXEQ5NQsZTzPMwbkjyrReFwTWvi43Niis4skbqH9HqfqvmLe9N83VGKg5AQjapZqgbKf5KfDctkTZ9U9",
+      "at": "2026-12-14T18:09:07Z"
+    }
+  ]
 }

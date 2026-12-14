@@ -58,7 +58,14 @@ done
 
 PROGRAM_ID="$(solana-keygen pubkey "$KEYS/program-keypair.json")"
 DEPLOYER="$(solana-keygen pubkey "$KEYS/deployer.json")"
-SETTLE="$(solana-keygen pubkey "$KEYS/settle-authority.json")"
+# The settle authority is the one in the record when there is one: after
+# set-settle-authority.sh (story 3.22: the key moved to AWS KMS) it is no
+# longer the key file's.
+if [ -f "$RECORD" ] && [ "$(jq -r '.roles.settle_authority // ""' "$RECORD")" != "" ]; then
+  SETTLE="$(jq -r .roles.settle_authority "$RECORD")"
+else
+  SETTLE="$(solana-keygen pubkey "$KEYS/settle-authority.json")"
+fi
 TREASURY="$(solana-keygen pubkey "$KEYS/treasury.json")"
 DECLARED="$(grep -o 'declare_id!("[^"]*")' flickball/src/lib.rs | cut -d'"' -f2)"
 [ "$PROGRAM_ID" = "$DECLARED" ] || { echo "program-keypair.json is $PROGRAM_ID but the source declares $DECLARED." >&2; exit 1; }
@@ -141,13 +148,21 @@ CONFIG_DATA="$(rpc getAccountInfo "[\"$CONFIG\",{\"encoding\":\"base64\",\"commi
 helper check-config "${ROLES[@]}" --config-base64 "$CONFIG_DATA"
 
 echo "== 6. Record"
+# An upgrade does not initialize again: keep the signature of the one-time setup.
+if [ -z "$INIT_SIG" ] && [ -f "$RECORD" ]; then
+  INIT_SIG="$(jq -r '.initialize_signature // ""' "$RECORD")"
+fi
+# Keep the history of settle authority changes (set-settle-authority.sh) too.
+CHANGES="[]"
+[ -f "$RECORD" ] && CHANGES="$(jq -c '.settle_authority_changes // []' "$RECORD")"
 jq -n --arg cluster "$CLUSTER" --arg program "$PROGRAM_ID" --arg authority "$AUTHORITY" \
   --arg hash "$CHAIN_HASH" --arg image "$BUILD_IMAGE" --arg commit "$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
   --arg admin "$DEPLOYER" --arg settle "$SETTLE" --arg treasury "$TREASURY" --arg config "$CONFIG" \
-  --arg init "$INIT_SIG" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile settings "$SETTINGS" \
+  --arg init "$INIT_SIG" --argjson changes "$CHANGES" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile settings "$SETTINGS" \
   '{cluster: $cluster, program_id: $program, upgrade_authority: $authority, executable_hash: $hash,
     build_image: $image, source_commit: $commit, deployed_at: $date,
     roles: {admin: $admin, settle_authority: $settle, treasury: $treasury},
     config: $config, initialize_signature: (if $init == "" then null else $init end),
-    settings: $settings[0]}' > "$RECORD"
+    settings: $settings[0]}
+   + (if ($changes | length) > 0 then {settle_authority_changes: $changes} else {} end)' > "$RECORD"
 echo "   wrote $RECORD"

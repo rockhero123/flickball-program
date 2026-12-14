@@ -19,7 +19,7 @@ This folder is mirrored on its own to the public repository [rockhero123/flickba
 | `tests/` | Tests on LiteSVM against the compiled program, with the spec's invariant checks |
 | `Anchor.toml`, `rust-toolchain.toml` | Pinned Anchor 1.2.2 and Rust 1.100.1 (Solana CLI 4.4.2 is pinned in `.github/workflows/contract.yml`) |
 | `deny.toml`, `.cargo/audit.toml` | Dependency, licence and advisory rules; every ignored advisory has a written reason |
-| `deploy/` | `deploy.sh` (verifiable build, upload, hash check, `initialize`, Config check) and its offline helper |
+| `deploy/` | `deploy.sh` (verifiable build, upload, hash check, `initialize`, Config check), `set-settle-authority.sh` (replaces the game server's key) and their offline helper |
 | `deployments/` | The settings each cluster is initialized with, and the record of each deployment |
 
 ## Commands (run in this folder)
@@ -52,3 +52,5 @@ deploy/deploy.sh devnet          # needs Docker for the verifiable build
 ```
 
 Keys are read from `~/.config/flickball/devnet/` (`program-keypair.json`, `deployer.json`, `settle-authority.json`, `treasury.json`), never from the repository; the deployer needs about 3 devnet SOL. Rehearse first against a local validator: `solana-test-validator --reset`, then `SKIP_VERIFIABLE_BUILD=1 deploy/deploy.sh rehearsal` (after `anchor build`).
+
+The game server's key (the settle authority) is replaced with `deploy/set-settle-authority.sh devnet <address>`: the admin signs `set_settle_authority`, Config is checked again, and the change is kept in the record (`roles.settle_authority`, `settle_authority_changes`), which later upgrades keep. On devnet it is now the game server's AWS KMS key; `settle-authority.json` is only the first one.

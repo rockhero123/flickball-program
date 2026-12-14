@@ -10,6 +10,9 @@
 //!   settings file and prints it in base64, ready for `sendTransaction`.
 //! - `check-config`: decodes the Config account (base64, as `getAccountInfo`
 //!   returns it) and fails unless every setting matches what was asked.
+//! - `set-settle-authority-tx`: builds and signs the admin's
+//!   `set_settle_authority` transaction (story 3.22: moving the game server's
+//!   key into AWS KMS) and prints it in base64.
 //!
 //! Keeping the transaction building here, in Rust, means it uses exactly the
 //! instruction layout the program and its tests use.
@@ -147,11 +150,40 @@ fn initialize_tx(flags: &HashMap<String, String>) -> Result<(), String> {
         .to_account_metas(None),
         data: flickball::instruction::Initialize { args }.data(),
     };
-    let message = solana_message::Message::new_with_blockhash(&[instruction], Some(&deployer.pubkey()), &blockhash);
-    let transaction = solana_transaction::Transaction::new(&[&deployer], message, blockhash);
+    print_signed(instruction, &deployer, blockhash)
+}
+
+/// Signs a one-instruction transaction paid by `signer` and prints it in base64.
+fn print_signed(
+    instruction: anchor_lang::solana_program::instruction::Instruction,
+    signer: &solana_keypair::Keypair,
+    blockhash: solana_hash::Hash,
+) -> Result<(), String> {
+    let message = solana_message::Message::new_with_blockhash(&[instruction], Some(&signer.pubkey()), &blockhash);
+    let transaction = solana_transaction::Transaction::new(&[signer], message, blockhash);
     let bytes = bincode_transaction(&transaction)?;
     println!("{}", base64::engine::general_purpose::STANDARD.encode(bytes));
     Ok(())
+}
+
+/// `set-settle-authority-tx`: the admin replaces the settle authority with
+/// `--new`; prints the signed transaction in base64.
+fn set_settle_authority_tx(flags: &HashMap<String, String>) -> Result<(), String> {
+    let admin =
+        solana_keypair::read_keypair_file(flag(flags, "admin-key")?).map_err(|e| format!("--admin-key: {e}"))?;
+    let new = pubkey_flag(flags, "new")?;
+    let blockhash = solana_hash::Hash::from_str(flag(flags, "blockhash")?).map_err(|e| format!("--blockhash: {e}"))?;
+    let (config, _, _) = addresses();
+    let instruction = anchor_lang::solana_program::instruction::Instruction {
+        program_id: flickball::ID,
+        accounts: flickball::accounts::SetSettleAuthority {
+            config,
+            admin: admin.pubkey(),
+        }
+        .to_account_metas(None),
+        data: flickball::instruction::SetSettleAuthority { new }.data(),
+    };
+    print_signed(instruction, &admin, blockhash)
 }
 
 /// The wire form of a legacy transaction, as `sendTransaction` expects it:
@@ -202,9 +234,9 @@ fn check_config(flags: &HashMap<String, String>) -> Result<(), String> {
 
 /// Runs one subcommand.
 fn run(args: &[String]) -> Result<(), String> {
-    let (command, rest) = args
-        .split_first()
-        .ok_or("usage: flickball-deploy <addresses|initialize-tx|check-config> [--flag value]...")?;
+    let (command, rest) = args.split_first().ok_or(
+        "usage: flickball-deploy <addresses|initialize-tx|check-config|set-settle-authority-tx> [--flag value]...",
+    )?;
     let flags = flags(rest)?;
     match command.as_str() {
         "addresses" => {
@@ -217,6 +249,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "initialize-tx" => initialize_tx(&flags),
         "check-config" => check_config(&flags),
+        "set-settle-authority-tx" => set_settle_authority_tx(&flags),
         other => Err(format!("unknown command {other:?}")),
     }
 }
