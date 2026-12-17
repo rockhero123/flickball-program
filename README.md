@@ -1,5 +1,7 @@
 # FlickBall locker program
 
+> **Archived (2026-12-17).** FlickBall became a free game with no money and no web3, so this contract is no longer used or maintained. It was only ever deployed on Solana devnet, never on mainnet, and held no real funds. The code stays here read-only for reference.
+
 The Solana program that holds players' SOL in non-custodial lockers and pays staked matches. **[SPEC.md](flickball/SPEC.md) is the source of truth.** Each instruction is its own story and pull request (manifest §5.1).
 
 This folder is mirrored on its own to the public repository [rockhero123/flickball-program](https://github.com/rockhero123/flickball-program) (story 3.20); nothing outside it is. Licence: [Apache-2.0](LICENSE). Reporting vulnerabilities: [SECURITY.md](SECURITY.md).
